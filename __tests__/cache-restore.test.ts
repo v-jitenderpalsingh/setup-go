@@ -50,7 +50,6 @@ const core = await import('@actions/core');
 const glob = await import('@actions/glob');
 const cacheRestore = await import('../src/cache-restore.js');
 const cacheUtils = await import('../src/cache-utils.js');
-import type {PackageManagerInfo} from '../src/package-managers.js';
 
 describe('restoreCache', () => {
   let hashFilesSpy: jest.Mock<typeof glob.hashFiles>;
@@ -64,12 +63,14 @@ describe('restoreCache', () => {
   const versionSpec = '1.13.1';
   const packageManager = 'default';
   const cacheDependencyPath = 'path';
-
-  let originalWorkspace: string | undefined;
+  const cachePaths = ['cache_directory_path', 'cache_directory_path'];
+  const ubuntuOsRelease = 'ID=ubuntu\nVERSION_ID="24.04"\n';
 
   beforeEach(() => {
-    originalWorkspace = process.env.GITHUB_WORKSPACE;
-    process.env.GITHUB_WORKSPACE = '/test/workspace';
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      GITHUB_WORKSPACE: '/test/workspace'
+    });
     //Arrange
     hashFilesSpy = glob.hashFiles as jest.Mock<typeof glob.hashFiles>;
     getCacheDirectoryPathSpy = cacheUtils.getCacheDirectoryPath as jest.Mock<
@@ -81,20 +82,87 @@ describe('restoreCache', () => {
     infoSpy = core.info as jest.Mock<typeof core.info>;
     setOutputSpy = core.setOutput as jest.Mock<typeof core.setOutput>;
 
-    getCacheDirectoryPathSpy.mockImplementation(
-      (PackageManager: PackageManagerInfo) => {
-        return Promise.resolve([
-          'cache_directory_path',
-          'cache_directory_path'
-        ]);
-      }
-    );
+    getCacheDirectoryPathSpy.mockResolvedValue(cachePaths);
   });
 
   afterEach(() => {
-    process.env.GITHUB_WORKSPACE = originalWorkspace;
     jest.restoreAllMocks();
   });
+
+  it.each([
+    {
+      scenario: 'uses ImageOS in preference to /etc/os-release',
+      runnerOS: 'Linux',
+      imageOS: 'ubuntu24',
+      osRelease: ubuntuOsRelease,
+      linuxVersion: 'ubuntu24-',
+      osReleaseReads: 0
+    },
+    {
+      scenario: 'uses the Ubuntu major version when ImageOS is unset',
+      runnerOS: 'Linux',
+      osRelease: ubuntuOsRelease,
+      linuxVersion: 'ubuntu24-',
+      osReleaseReads: 1
+    },
+    {
+      scenario: 'omits the version when the Ubuntu version is missing',
+      runnerOS: 'Linux',
+      imageOS: ' ',
+      osRelease: 'ID=ubuntu\n',
+      linuxVersion: '',
+      osReleaseReads: 1
+    },
+    {
+      scenario: 'omits the version when /etc/os-release cannot be read',
+      runnerOS: 'Linux',
+      linuxVersion: '',
+      osReleaseReads: 1
+    },
+    {
+      scenario: 'omits the image version on macOS',
+      runnerOS: 'macOS',
+      imageOS: 'macos15',
+      linuxVersion: '',
+      osReleaseReads: 0
+    }
+  ])(
+    '$scenario',
+    async ({runnerOS, imageOS, osRelease, linuxVersion, osReleaseReads}) => {
+      process.env.RUNNER_OS = runnerOS;
+      if (imageOS === undefined) {
+        delete process.env.ImageOS;
+      } else {
+        process.env.ImageOS = imageOS;
+      }
+      const readFileSyncSpy = jest
+        .spyOn(fs, 'readFileSync')
+        .mockImplementationOnce(() => {
+          if (osRelease === undefined) {
+            throw new Error('/etc/os-release not found');
+          }
+          return osRelease;
+        });
+      hashFilesSpy.mockResolvedValue('file_hash');
+      restoreCacheSpy.mockResolvedValue(undefined);
+
+      await cacheRestore.restoreCache(
+        versionSpec,
+        packageManager,
+        cacheDependencyPath
+      );
+
+      expect(restoreCacheSpy).toHaveBeenCalledWith(
+        cachePaths,
+        `setup-go-${runnerOS}-${process.arch}-${linuxVersion}go-${versionSpec}-file_hash`
+      );
+      expect(
+        readFileSyncSpy.mock.calls.filter(
+          ([file]) => file === '/etc/os-release'
+        )
+      ).toHaveLength(osReleaseReads);
+    }
+  );
 
   it('should throw if dependency file path is not valid', async () => {
     // Arrange
