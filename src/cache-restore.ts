@@ -35,8 +35,8 @@ export const restoreCache = async (
     process.env.RUNNER_OS === 'Linux' ? getLinuxVersion() : '';
 
   function getLinuxVersion() {
-    const imageOS = process.env.ImageOS;
-    if (imageOS?.trim()) {
+    const imageOS = process.env.ImageOS?.trim();
+    if (imageOS) {
       return `${imageOS}-`;
     }
 
@@ -48,7 +48,7 @@ export const restoreCache = async (
       if (ID === 'ubuntu' && ubuntuMajor) {
         return `ubuntu${ubuntuMajor}-`;
       }
-      core.warning(
+      core.debug(
         `Could not determine Linux distribution or version from /etc/os-release`
       );
     } catch (error) {

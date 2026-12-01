@@ -98039,8 +98039,8 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     }
     const linuxVersion = process.env.RUNNER_OS === 'Linux' ? getLinuxVersion() : '';
     function getLinuxVersion() {
-        const imageOS = process.env.ImageOS;
-        if (imageOS?.trim()) {
+        const imageOS = process.env.ImageOS?.trim();
+        if (imageOS) {
             return `${imageOS}-`;
         }
         try {
@@ -98049,7 +98049,7 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
             if (ID === 'ubuntu' && ubuntuMajor) {
                 return `ubuntu${ubuntuMajor}-`;
             }
-            warning(`Could not determine Linux distribution or version from /etc/os-release`);
+            core_debug(`Could not determine Linux distribution or version from /etc/os-release`);
         }
         catch (error) {
             warning(`Could not read /etc/os-release: ${error.message}`);
