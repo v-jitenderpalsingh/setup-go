@@ -98024,6 +98024,7 @@ function isCacheFeatureAvailable() {
 
 
 
+
 const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDependencyPath) => {
     const packageManagerInfo = await getPackageManagerInfo(packageManager);
     const platform = process.env.RUNNER_OS;
@@ -98036,7 +98037,25 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     if (!fileHash) {
         throw new Error('Some specified paths were not resolved, unable to cache dependencies.');
     }
-    const linuxVersion = process.env.RUNNER_OS === 'Linux' ? `${process.env.ImageOS}-` : '';
+    const linuxVersion = process.env.RUNNER_OS === 'Linux' ? getLinuxVersion() : '';
+    function getLinuxVersion() {
+        const imageOS = process.env.ImageOS?.trim();
+        if (imageOS) {
+            return `${imageOS}-`;
+        }
+        try {
+            const { ID, VERSION_ID } = (0,external_node_util_.parseEnv)(external_fs_default().readFileSync('/etc/os-release', 'utf8'));
+            const ubuntuMajor = VERSION_ID?.match(/^(\d+)\.\d{2}$/)?.[1];
+            if (ID === 'ubuntu' && ubuntuMajor) {
+                return `ubuntu${ubuntuMajor}-`;
+            }
+            core_debug(`Could not determine Linux distribution or version from /etc/os-release`);
+        }
+        catch (error) {
+            warning(`Could not read /etc/os-release: ${error.message}`);
+        }
+        return '';
+    }
     const primaryKey = `setup-go-${platform}-${arch}-${linuxVersion}go-${versionSpec}-${fileHash}`;
     core_debug(`primary key is ${primaryKey}`);
     saveState(State.CachePrimaryKey, primaryKey);
