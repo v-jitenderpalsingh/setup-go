@@ -130,6 +130,15 @@ By default, the action looks for `go.mod` in the repository root and uses its ha
 
 If caching cannot be performed for any reason, the action logs a warning and continues workflow execution.
 
+Within a job, the action tracks successful restores and skips later restores to
+overlapping cache paths. For the same key and ordered paths, the previous hit is
+reported; otherwise, the skipped restore reports `cache-hit: false`. A save is
+skipped only when an exact hit is known for the same key and ordered paths. A
+skipped restore does not check for intervening changes:
+missing modules may need to be downloaded by later Go commands. Tracking cannot
+detect arbitrary cleanup or corruption, and pre-existing files or a failed
+partial extraction can still conflict with a subsequent restore.
+
 For examples of using `cache-dependency-path`, see the [Caching](docs/advanced-usage.md#caching) section of the [Advanced usage](docs/advanced-usage.md) guide.
 
 

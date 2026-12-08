@@ -97596,21 +97596,50 @@ const supportedPackageManagers = {
 const RESTORED_CACHES_ENV = 'SETUP_GO_RESTORED_CACHES';
 const getRestoredCaches = () => {
     const serialized = process.env[RESTORED_CACHES_ENV];
-    if (!serialized) {
-        return new Set();
+    if (serialized === undefined) {
+        return [];
     }
-    const entries = JSON.parse(serialized);
+    let entries;
+    try {
+        entries = JSON.parse(serialized);
+    }
+    catch (error) {
+        if (!(error instanceof SyntaxError)) {
+            throw error;
+        }
+        warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+        return [];
+    }
     if (!Array.isArray(entries) ||
-        !entries.every((entry) => typeof entry === 'string')) {
-        throw new Error(`Invalid ${RESTORED_CACHES_ENV}: expected a string array.`);
+        !entries.every((entry) => typeof entry === 'object' &&
+            entry !== null &&
+            'requestedKey' in entry &&
+            typeof entry.requestedKey === 'string' &&
+            entry.requestedKey.length > 0 &&
+            'matchedKey' in entry &&
+            typeof entry.matchedKey === 'string' &&
+            entry.matchedKey.length > 0 &&
+            'cachePaths' in entry &&
+            Array.isArray(entry.cachePaths) &&
+            entry.cachePaths.length > 0 &&
+            entry.cachePaths.every((cachePath) => typeof cachePath === 'string' && external_path_default().isAbsolute(cachePath)))) {
+        warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+        return [];
     }
-    return new Set(entries);
+    return entries;
 };
-const getRestoreIdentity = (key, cachePaths) => {
-    const normalizedPaths = [
-        ...new Set(cachePaths.map(cachePath => external_path_default().resolve(cachePath)))
-    ].sort();
-    return JSON.stringify([key, normalizedPaths]);
+const normalizeCachePaths = (cachePaths) => cachePaths.map(cachePath => external_path_default().resolve(cachePath));
+const sameCachePaths = (left, right) => left.length === right.length &&
+    left.every((cachePath, index) => external_path_default().relative(cachePath, right[index]) === '');
+const cachePathsOverlap = (left, right) => {
+    const contains = (parent, child) => {
+        const relative = external_path_default().relative(parent, child);
+        return (relative === '' ||
+            (relative !== '..' &&
+                !relative.startsWith(`..${(external_path_default()).sep}`) &&
+                !external_path_default().isAbsolute(relative)));
+    };
+    return left.some(leftPath => right.some(rightPath => contains(leftPath, rightPath) || contains(rightPath, leftPath)));
 };
 const getCommandOutput = async (toolCommand) => {
     let { stdout, stderr, exitCode } = await getExecOutput(toolCommand, undefined, { ignoreReturnCode: true });
@@ -97691,10 +97720,20 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     core_debug(`primary key is ${primaryKey}`);
     saveState(State.CachePrimaryKey, primaryKey);
     const restoredCaches = getRestoredCaches();
-    if (restoredCaches.has(getRestoreIdentity(primaryKey, cachePaths))) {
-        core_info(`Cache key ${primaryKey} was restored previously for these paths; skipping restore and leaving existing contents unchanged.`);
+    const normalizedPaths = normalizeCachePaths(cachePaths);
+    const previousRestore = restoredCaches.find(record => record.requestedKey === primaryKey &&
+        sameCachePaths(record.cachePaths, normalizedPaths));
+    if (previousRestore) {
+        core_info(`Cache key ${primaryKey} was restored previously for these paths; skipping restore.`);
+        core_info('Skipped restore does not check intervening changes; missing modules may need to be downloaded.');
         setOutput(Outputs.CacheHit, true);
-        saveState(State.CacheMatchedKey, primaryKey);
+        saveState(State.CacheMatchedKey, previousRestore.matchedKey);
+        return;
+    }
+    if (restoredCaches.some(record => cachePathsOverlap(record.cachePaths, normalizedPaths))) {
+        core_info(`Skipping restore for cache key ${primaryKey} because its paths overlap a previous restore.`);
+        core_info('Skipped restore does not check intervening changes; missing modules may need to be downloaded.');
+        setOutput(Outputs.CacheHit, false);
         return;
     }
     const cacheKey = await restoreCache(cachePaths, primaryKey);
@@ -97706,8 +97745,12 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     }
     saveState(State.CacheMatchedKey, cacheKey);
     core_info(`Cache restored from key: ${cacheKey}`);
-    restoredCaches.add(getRestoreIdentity(primaryKey, cachePaths));
-    exportVariable(RESTORED_CACHES_ENV, JSON.stringify([...restoredCaches]));
+    restoredCaches.push({
+        requestedKey: primaryKey,
+        matchedKey: cacheKey,
+        cachePaths: normalizedPaths
+    });
+    exportVariable(RESTORED_CACHES_ENV, JSON.stringify(restoredCaches));
 };
 const findDependencyFile = (packageManager) => {
     const dependencyFile = packageManager.dependencyFilePattern;

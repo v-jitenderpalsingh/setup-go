@@ -6,7 +6,8 @@ import {
   getCacheDirectoryPath,
   getPackageManagerInfo,
   getRestoredCaches,
-  getRestoreIdentity
+  normalizeCachePaths,
+  sameCachePaths
 } from './cache-utils.js';
 
 // Catch and log any unhandled exceptions.  These exceptions can leak out of the uploadChunk method in
@@ -46,7 +47,6 @@ export async function run(earlyExit?: boolean) {
 const cachePackages = async () => {
   const packageManager = 'default';
 
-  const state = core.getState(State.CacheMatchedKey);
   const primaryKey = core.getState(State.CachePrimaryKey);
 
   const packageManagerInfo = await getPackageManagerInfo(packageManager);
@@ -77,17 +77,16 @@ const cachePackages = async () => {
     return;
   }
 
-  const restoreIdentity = getRestoreIdentity(primaryKey, cachePaths);
-  if (!state && getRestoredCaches().has(restoreIdentity)) {
+  const normalizedPaths = normalizeCachePaths(cachePaths);
+  if (
+    getRestoredCaches().some(
+      record =>
+        record.matchedKey === primaryKey &&
+        sameCachePaths(record.cachePaths, normalizedPaths)
+    )
+  ) {
     core.info(
-      `Cache key ${primaryKey} was restored in another invocation for these paths; skipping save.`
-    );
-    return;
-  }
-
-  if (primaryKey === state) {
-    core.info(
-      `Cache hit occurred on the primary key ${primaryKey}, not saving cache.`
+      `Cache hit occurred on the primary key ${primaryKey} for these paths, not saving cache.`
     );
     return;
   }

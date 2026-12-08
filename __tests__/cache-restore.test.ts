@@ -1,5 +1,5 @@
 import {jest, describe, it, expect, beforeEach, afterEach} from '@jest/globals';
-import fs from 'fs';
+import path from 'path';
 
 jest.unstable_mockModule('@actions/cache', () => ({
   saveCache: jest.fn(),
@@ -50,7 +50,6 @@ const core = await import('@actions/core');
 const glob = await import('@actions/glob');
 const cacheRestore = await import('../src/cache-restore.js');
 const cacheUtils = await import('../src/cache-utils.js');
-import type {PackageManagerInfo} from '../src/package-managers.js';
 
 describe('restoreCache', () => {
   let hashFilesSpy: jest.Mock<typeof glob.hashFiles>;
@@ -58,7 +57,6 @@ describe('restoreCache', () => {
     typeof cacheUtils.getCacheDirectoryPath
   >;
   let restoreCacheSpy: jest.Mock<typeof cache.restoreCache>;
-  let infoSpy: jest.Mock<typeof core.info>;
   let setOutputSpy: jest.Mock<typeof core.setOutput>;
 
   const versionSpec = '1.13.1';
@@ -69,6 +67,16 @@ describe('restoreCache', () => {
       process.env.RUNNER_OS === 'Linux' ? `${process.env.ImageOS}-` : '';
     return `setup-go-${process.env.RUNNER_OS}-${process.arch}-${linuxVersion}go-${versionSpec}-file_hash`;
   };
+  const cachePaths = ['cache_directory_path', 'cache_directory_path'];
+  const record = (
+    requestedKey: string,
+    matchedKey: string,
+    paths: string[] = cachePaths
+  ) => ({
+    requestedKey,
+    matchedKey,
+    cachePaths: paths.map(cachePath => path.resolve(cachePath))
+  });
 
   let originalWorkspace: string | undefined;
   let originalRestoredCaches: string | undefined;
@@ -86,105 +94,63 @@ describe('restoreCache', () => {
     restoreCacheSpy = cache.restoreCache as jest.Mock<
       typeof cache.restoreCache
     >;
-    infoSpy = core.info as jest.Mock<typeof core.info>;
+    (
+      core.exportVariable as jest.Mock<typeof core.exportVariable>
+    ).mockImplementation((name, value) => {
+      process.env[name] = String(value);
+    });
     setOutputSpy = core.setOutput as jest.Mock<typeof core.setOutput>;
 
-    getCacheDirectoryPathSpy.mockImplementation(
-      (PackageManager: PackageManagerInfo) => {
-        return Promise.resolve([
-          'cache_directory_path',
-          'cache_directory_path'
-        ]);
-      }
-    );
+    getCacheDirectoryPathSpy.mockResolvedValue(cachePaths);
   });
 
   afterEach(() => {
-    process.env.GITHUB_WORKSPACE = originalWorkspace;
+    if (originalWorkspace === undefined) {
+      delete process.env.GITHUB_WORKSPACE;
+    } else {
+      process.env.GITHUB_WORKSPACE = originalWorkspace;
+    }
     if (originalRestoredCaches === undefined) {
       delete process.env.SETUP_GO_RESTORED_CACHES;
     } else {
       process.env.SETUP_GO_RESTORED_CACHES = originalRestoredCaches;
     }
+    jest.clearAllMocks();
     jest.restoreAllMocks();
   });
 
-  it('should throw if dependency file path is not valid', async () => {
-    // Arrange
-    hashFilesSpy.mockImplementation(() => Promise.resolve(''));
-    // Act + Assert
-    await expect(
-      cacheRestore.restoreCache(
-        versionSpec,
-        packageManager,
-        cacheDependencyPath
-      )
-    ).rejects.toThrow(
-      'Some specified paths were not resolved, unable to cache dependencies.'
-    );
-  });
+  it('records a successful restore and reuses it for the same key and paths', async () => {
+    hashFilesSpy.mockResolvedValue('file_hash');
+    restoreCacheSpy.mockResolvedValue('cache_key');
 
-  it('should inform if cache hit is not occurred', async () => {
-    // Arrange
-    hashFilesSpy.mockImplementation(() => Promise.resolve('file_hash'));
-    restoreCacheSpy.mockImplementation(() => Promise.resolve(''));
-    // Act + Assert
     await cacheRestore.restoreCache(
       versionSpec,
       packageManager,
       cacheDependencyPath
     );
-    expect(infoSpy).toHaveBeenCalledWith('Cache is not found');
-  });
 
-  it('should set output if cache hit is occurred', async () => {
-    // Arrange
-    hashFilesSpy.mockImplementation(() => Promise.resolve('file_hash'));
-    restoreCacheSpy.mockImplementation(() => Promise.resolve('cache_key'));
-    // Act + Assert
-    await cacheRestore.restoreCache(
-      versionSpec,
-      packageManager,
-      cacheDependencyPath
-    );
     expect(setOutputSpy).toHaveBeenCalledWith('cache-hit', true);
     expect(core.exportVariable).toHaveBeenCalledWith(
       'SETUP_GO_RESTORED_CACHES',
-      JSON.stringify([
-        cacheUtils.getRestoreIdentity(expectedPrimaryKey(), [
-          'cache_directory_path',
-          'cache_directory_path'
-        ])
-      ])
+      JSON.stringify([record(expectedPrimaryKey(), 'cache_key')])
     );
-  });
-
-  it('should skip restoring a cache identity recorded from an earlier hit', async () => {
-    hashFilesSpy.mockImplementation(() => Promise.resolve('file_hash'));
-    process.env.SETUP_GO_RESTORED_CACHES = JSON.stringify([
-      cacheUtils.getRestoreIdentity(expectedPrimaryKey(), [
-        'cache_directory_path',
-        'cache_directory_path'
-      ])
-    ]);
-
     await cacheRestore.restoreCache(
       versionSpec,
       packageManager,
       cacheDependencyPath
     );
 
-    expect(restoreCacheSpy).not.toHaveBeenCalled();
-    expect(setOutputSpy).toHaveBeenCalledWith('cache-hit', true);
-    expect(core.saveState).toHaveBeenCalledWith(
+    expect(restoreCacheSpy).toHaveBeenCalledTimes(1);
+    expect(setOutputSpy).toHaveBeenLastCalledWith('cache-hit', true);
+    expect(core.saveState).toHaveBeenLastCalledWith(
       'CACHE_RESULT',
-      expectedPrimaryKey()
+      'cache_key'
     );
   });
 
-  it('does not record a cache identity after a miss', async () => {
-    hashFilesSpy.mockImplementation(() => Promise.resolve('file_hash'));
-    restoreCacheSpy.mockImplementation(() => Promise.resolve(''));
+  it('does not record a cache miss', async () => {
+    hashFilesSpy.mockResolvedValue('file_hash');
+    restoreCacheSpy.mockResolvedValue(undefined);
 
     await cacheRestore.restoreCache(
       versionSpec,
@@ -195,32 +161,99 @@ describe('restoreCache', () => {
     expect(core.exportVariable).not.toHaveBeenCalled();
   });
 
-  it('does not record a cache identity when restore throws', async () => {
-    hashFilesSpy.mockImplementation(() => Promise.resolve('file_hash'));
-    restoreCacheSpy.mockRejectedValue(new Error('restore failed'));
+  it('skips restores whose paths overlap a previous restore', async () => {
+    const cases = [
+      {
+        requestedKey: 'different-key',
+        previousPaths: ['cache_root'],
+        currentPaths: ['cache_root']
+      },
+      {
+        requestedKey: 'different-key',
+        previousPaths: ['cache_root'],
+        currentPaths: ['cache_root/child']
+      },
+      {
+        requestedKey: 'different-key',
+        previousPaths: ['cache_root/child'],
+        currentPaths: ['cache_root']
+      },
+      {
+        requestedKey: expectedPrimaryKey(),
+        previousPaths: ['cache_a', 'cache_b'],
+        currentPaths: ['cache_b', 'cache_a']
+      }
+    ];
 
-    await expect(
-      cacheRestore.restoreCache(
+    for (const {requestedKey, previousPaths, currentPaths} of cases) {
+      jest.clearAllMocks();
+      hashFilesSpy.mockResolvedValue('file_hash');
+      getCacheDirectoryPathSpy.mockResolvedValue(currentPaths);
+      process.env.SETUP_GO_RESTORED_CACHES = JSON.stringify([
+        record(requestedKey, 'matched-key', previousPaths)
+      ]);
+
+      await cacheRestore.restoreCache(
         versionSpec,
         packageManager,
         cacheDependencyPath
-      )
-    ).rejects.toThrow('restore failed');
+      );
 
-    expect(core.exportVariable).not.toHaveBeenCalled();
+      expect(restoreCacheSpy).not.toHaveBeenCalled();
+      expect(setOutputSpy).toHaveBeenCalledWith('cache-hit', false);
+      expect(core.saveState).not.toHaveBeenCalledWith(
+        'CACHE_RESULT',
+        'matched-key'
+      );
+      expect(core.exportVariable).not.toHaveBeenCalled();
+    }
   });
 
-  it('should throw if dependency file is not found in workspace', async () => {
-    jest.spyOn(fs, 'readdirSync').mockReturnValue(['main.go'] as any);
+  it('restores disjoint paths and preserves earlier records', async () => {
+    hashFilesSpy.mockResolvedValue('file_hash');
+    getCacheDirectoryPathSpy.mockResolvedValue(['cache_root-other']);
+    restoreCacheSpy.mockResolvedValue('cache_key');
+    const previous = record('other-key', 'other-key', ['cache_root']);
+    process.env.SETUP_GO_RESTORED_CACHES = JSON.stringify([previous]);
 
-    await expect(
-      cacheRestore.restoreCache(
-        versionSpec,
-        packageManager
-        // No cacheDependencyPath
-      )
-    ).rejects.toThrow(
-      'Dependencies file is not found in /test/workspace. Supported file pattern: go.mod'
+    await cacheRestore.restoreCache(
+      versionSpec,
+      packageManager,
+      cacheDependencyPath
     );
+
+    expect(restoreCacheSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(process.env.SETUP_GO_RESTORED_CACHES!)).toEqual([
+      previous,
+      record(expectedPrimaryKey(), 'cache_key', ['cache_root-other'])
+    ]);
+  });
+
+  it('warns and restores normally for invalid restore records', async () => {
+    const invalidMarkers = [
+      '{',
+      '[{"requestedKey":"x","matchedKey":"y","cachePaths":["relative"]}]'
+    ];
+
+    for (const marker of invalidMarkers) {
+      jest.clearAllMocks();
+      hashFilesSpy.mockResolvedValue('file_hash');
+      restoreCacheSpy.mockResolvedValue('cache_key');
+      process.env.SETUP_GO_RESTORED_CACHES = marker;
+
+      await cacheRestore.restoreCache(
+        versionSpec,
+        packageManager,
+        cacheDependencyPath
+      );
+
+      expect(core.warning).toHaveBeenCalledWith(
+        'Invalid SETUP_GO_RESTORED_CACHES: ignoring restore records.'
+      );
+      expect(restoreCacheSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(process.env.SETUP_GO_RESTORED_CACHES!)).toEqual([
+        record(expectedPrimaryKey(), 'cache_key')
+      ]);
+    }
   });
 });

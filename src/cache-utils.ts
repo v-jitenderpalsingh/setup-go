@@ -9,32 +9,83 @@ import {
 
 export const RESTORED_CACHES_ENV = 'SETUP_GO_RESTORED_CACHES';
 
-export const getRestoredCaches = (): Set<string> => {
+export interface RestoredCache {
+  requestedKey: string;
+  matchedKey: string;
+  cachePaths: string[];
+}
+
+export const getRestoredCaches = (): RestoredCache[] => {
   const serialized = process.env[RESTORED_CACHES_ENV];
-  if (!serialized) {
-    return new Set<string>();
+  if (serialized === undefined) {
+    return [];
   }
 
-  const entries: unknown = JSON.parse(serialized);
+  let entries: unknown;
+  try {
+    entries = JSON.parse(serialized);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    core.warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+    return [];
+  }
+
   if (
     !Array.isArray(entries) ||
-    !entries.every((entry): entry is string => typeof entry === 'string')
+    !entries.every(
+      (entry): entry is RestoredCache =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        'requestedKey' in entry &&
+        typeof entry.requestedKey === 'string' &&
+        entry.requestedKey.length > 0 &&
+        'matchedKey' in entry &&
+        typeof entry.matchedKey === 'string' &&
+        entry.matchedKey.length > 0 &&
+        'cachePaths' in entry &&
+        Array.isArray(entry.cachePaths) &&
+        entry.cachePaths.length > 0 &&
+        entry.cachePaths.every(
+          (cachePath: unknown) =>
+            typeof cachePath === 'string' && path.isAbsolute(cachePath)
+        )
+    )
   ) {
-    throw new Error(`Invalid ${RESTORED_CACHES_ENV}: expected a string array.`);
+    core.warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+    return [];
   }
 
-  return new Set<string>(entries);
+  return entries;
 };
 
-export const getRestoreIdentity = (
-  key: string,
-  cachePaths: string[]
-): string => {
-  const normalizedPaths = [
-    ...new Set(cachePaths.map(cachePath => path.resolve(cachePath)))
-  ].sort();
+export const normalizeCachePaths = (cachePaths: string[]): string[] =>
+  cachePaths.map(cachePath => path.resolve(cachePath));
 
-  return JSON.stringify([key, normalizedPaths]);
+export const sameCachePaths = (left: string[], right: string[]): boolean =>
+  left.length === right.length &&
+  left.every(
+    (cachePath, index) => path.relative(cachePath, right[index]) === ''
+  );
+
+export const cachePathsOverlap = (left: string[], right: string[]): boolean => {
+  const contains = (parent: string, child: string): boolean => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === '' ||
+      (relative !== '..' &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative))
+    );
+  };
+
+  return left.some(leftPath =>
+    right.some(
+      rightPath =>
+        contains(leftPath, rightPath) || contains(rightPath, leftPath)
+    )
+  );
 };
 
 export const getCommandOutput = async (toolCommand: string) => {
