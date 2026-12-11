@@ -50,7 +50,7 @@ export const restoreCache = async (
   const previousRestore = restoredCaches.find(
     record =>
       record.requestedKey === primaryKey &&
-      sameCachePaths(record.cachePaths, normalizedPaths)
+      sameCachePaths(record.cachePaths, cachePaths)
   );
   if (previousRestore) {
     core.info(
@@ -94,7 +94,7 @@ export const restoreCache = async (
   restoredCaches.push({
     requestedKey: primaryKey,
     matchedKey: cacheKey,
-    cachePaths: normalizedPaths
+    cachePaths
   });
   core.exportVariable(RESTORED_CACHES_ENV, JSON.stringify(restoredCaches));
 };

@@ -98000,7 +98000,7 @@ const getRestoredCaches = () => {
 };
 const normalizeCachePaths = (cachePaths) => cachePaths.map(cachePath => external_path_default().resolve(cachePath));
 const sameCachePaths = (left, right) => left.length === right.length &&
-    left.every((cachePath, index) => external_path_default().relative(cachePath, right[index]) === '');
+    left.every((cachePath, index) => cachePath === right[index]);
 const cachePathsOverlap = (left, right) => {
     const contains = (parent, child) => {
         const relative = external_path_default().relative(parent, child);
@@ -98092,7 +98092,7 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     const restoredCaches = getRestoredCaches();
     const normalizedPaths = normalizeCachePaths(cachePaths);
     const previousRestore = restoredCaches.find(record => record.requestedKey === primaryKey &&
-        sameCachePaths(record.cachePaths, normalizedPaths));
+        sameCachePaths(record.cachePaths, cachePaths));
     if (previousRestore) {
         core_info(`Cache key ${primaryKey} was restored previously for these paths; skipping restore.`);
         core_info('Skipped restore does not check intervening changes; missing modules may need to be downloaded.');
@@ -98118,7 +98118,7 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     restoredCaches.push({
         requestedKey: primaryKey,
         matchedKey: cacheKey,
-        cachePaths: normalizedPaths
+        cachePaths
     });
     exportVariable(RESTORED_CACHES_ENV, JSON.stringify(restoredCaches));
 };

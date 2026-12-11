@@ -65,9 +65,7 @@ export const normalizeCachePaths = (cachePaths: string[]): string[] =>
 
 export const sameCachePaths = (left: string[], right: string[]): boolean =>
   left.length === right.length &&
-  left.every(
-    (cachePath, index) => path.relative(cachePath, right[index]) === ''
-  );
+  left.every((cachePath, index) => cachePath === right[index]);
 
 export const cachePathsOverlap = (left: string[], right: string[]): boolean => {
   const contains = (parent: string, child: string): boolean => {

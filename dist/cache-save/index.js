@@ -96649,9 +96649,9 @@ const getRestoredCaches = () => {
     }
     return entries;
 };
-const normalizeCachePaths = (cachePaths) => cachePaths.map(cachePath => external_path_default().resolve(cachePath));
+const normalizeCachePaths = (cachePaths) => cachePaths.map(cachePath => path.resolve(cachePath));
 const sameCachePaths = (left, right) => left.length === right.length &&
-    left.every((cachePath, index) => external_path_default().relative(cachePath, right[index]) === '');
+    left.every((cachePath, index) => cachePath === right[index]);
 const cachePathsOverlap = (left, right) => {
     const contains = (parent, child) => {
         const relative = path.relative(parent, child);
@@ -96770,9 +96770,8 @@ const cachePackages = async () => {
         info('Primary key was not generated. Please check the log messages above for more errors or information');
         return;
     }
-    const normalizedPaths = normalizeCachePaths(cachePaths);
     if (getRestoredCaches().some(record => record.matchedKey === primaryKey &&
-        sameCachePaths(record.cachePaths, normalizedPaths))) {
+        sameCachePaths(record.cachePaths, cachePaths))) {
         info(`Cache hit occurred on the primary key ${primaryKey} for these paths, not saving cache.`);
         return;
     }

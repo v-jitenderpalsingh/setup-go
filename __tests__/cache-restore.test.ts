@@ -67,7 +67,8 @@ describe('restoreCache', () => {
       process.env.RUNNER_OS === 'Linux' ? `${process.env.ImageOS}-` : '';
     return `setup-go-${process.env.RUNNER_OS}-${process.arch}-${linuxVersion}go-${versionSpec}-file_hash`;
   };
-  const cachePaths = ['cache_directory_path', 'cache_directory_path'];
+  const cacheDirectory = path.resolve('cache_directory_path');
+  const cachePaths = [cacheDirectory, cacheDirectory];
   const record = (
     requestedKey: string,
     matchedKey: string,
@@ -75,7 +76,7 @@ describe('restoreCache', () => {
   ) => ({
     requestedKey,
     matchedKey,
-    cachePaths: paths.map(cachePath => path.resolve(cachePath))
+    cachePaths: paths
   });
 
   let originalWorkspace: string | undefined;
@@ -162,26 +163,35 @@ describe('restoreCache', () => {
   });
 
   it('skips restores whose paths overlap a previous restore', async () => {
+    const root = path.resolve('cache_root');
+    const child = path.join(root, 'child');
+    const first = path.resolve('cache_a');
+    const second = path.resolve('cache_b');
     const cases = [
       {
         requestedKey: 'different-key',
-        previousPaths: ['cache_root'],
-        currentPaths: ['cache_root']
+        previousPaths: [root],
+        currentPaths: [root]
       },
       {
         requestedKey: 'different-key',
-        previousPaths: ['cache_root'],
-        currentPaths: ['cache_root/child']
+        previousPaths: [root],
+        currentPaths: [child]
       },
       {
         requestedKey: 'different-key',
-        previousPaths: ['cache_root/child'],
-        currentPaths: ['cache_root']
+        previousPaths: [child],
+        currentPaths: [root]
       },
       {
         requestedKey: expectedPrimaryKey(),
-        previousPaths: ['cache_a', 'cache_b'],
-        currentPaths: ['cache_b', 'cache_a']
+        previousPaths: [first, second],
+        currentPaths: [second, first]
+      },
+      {
+        requestedKey: expectedPrimaryKey(),
+        previousPaths: cachePaths,
+        currentPaths: [`${cacheDirectory}${path.sep}`, cacheDirectory]
       }
     ];
 
@@ -210,10 +220,13 @@ describe('restoreCache', () => {
   });
 
   it('restores disjoint paths and preserves earlier records', async () => {
+    const currentPaths = [`${path.resolve('cache_root-other')}${path.sep}`];
     hashFilesSpy.mockResolvedValue('file_hash');
-    getCacheDirectoryPathSpy.mockResolvedValue(['cache_root-other']);
+    getCacheDirectoryPathSpy.mockResolvedValue(currentPaths);
     restoreCacheSpy.mockResolvedValue('cache_key');
-    const previous = record('other-key', 'other-key', ['cache_root']);
+    const previous = record('other-key', 'other-key', [
+      path.resolve('cache_root')
+    ]);
     process.env.SETUP_GO_RESTORED_CACHES = JSON.stringify([previous]);
 
     await cacheRestore.restoreCache(
@@ -222,10 +235,13 @@ describe('restoreCache', () => {
       cacheDependencyPath
     );
 
-    expect(restoreCacheSpy).toHaveBeenCalledTimes(1);
+    expect(restoreCacheSpy).toHaveBeenCalledWith(
+      currentPaths,
+      expectedPrimaryKey()
+    );
     expect(JSON.parse(process.env.SETUP_GO_RESTORED_CACHES!)).toEqual([
       previous,
-      record(expectedPrimaryKey(), 'cache_key', ['cache_root-other'])
+      record(expectedPrimaryKey(), 'cache_key', currentPaths)
     ]);
   });
 

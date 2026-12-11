@@ -40,14 +40,16 @@ const {State} = await import('../src/constants.js');
 
 describe('cache-save', () => {
   const primaryKey = 'primary-key';
+  const cacheDirectory = path.resolve('cache_directory_path');
+  const cachePaths = [cacheDirectory, cacheDirectory];
   const record = (
     requestedKey: string,
     matchedKey: string,
-    paths: string[] = ['cache_directory_path', 'cache_directory_path']
+    paths: string[] = cachePaths
   ) => ({
     requestedKey,
     matchedKey,
-    cachePaths: paths.map(cachePath => path.resolve(cachePath))
+    cachePaths: paths
   });
 
   let primaryKeyValue: string;
@@ -98,9 +100,7 @@ describe('cache-save', () => {
     getCacheDirectoryPathSpy = cacheUtils.getCacheDirectoryPath as jest.Mock<
       typeof cacheUtils.getCacheDirectoryPath
     >;
-    getCacheDirectoryPathSpy.mockImplementation(() =>
-      Promise.resolve(['cache_directory_path', 'cache_directory_path'])
-    );
+    getCacheDirectoryPathSpy.mockResolvedValue(cachePaths);
 
     existsSpy = fs.existsSync as jest.Mock<typeof fs.existsSync>;
     existsSpy.mockImplementation(() => true);
@@ -142,8 +142,8 @@ describe('cache-save', () => {
     const records = [
       record(primaryKey, 'matched-key'),
       record('other-request', primaryKey, [
-        'cache_directory_path/child',
-        'cache_directory_path/child'
+        `${cacheDirectory}${path.sep}`,
+        cacheDirectory
       ])
     ];
 
@@ -153,7 +153,7 @@ describe('cache-save', () => {
 
       await run();
 
-      expect(saveCacheSpy).toHaveBeenCalledTimes(1);
+      expect(saveCacheSpy).toHaveBeenCalledWith(cachePaths, primaryKey);
     }
   });
 

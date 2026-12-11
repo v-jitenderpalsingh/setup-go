@@ -6,7 +6,6 @@ import {
   getCacheDirectoryPath,
   getPackageManagerInfo,
   getRestoredCaches,
-  normalizeCachePaths,
   sameCachePaths
 } from './cache-utils.js';
 
@@ -77,12 +76,11 @@ const cachePackages = async () => {
     return;
   }
 
-  const normalizedPaths = normalizeCachePaths(cachePaths);
   if (
     getRestoredCaches().some(
       record =>
         record.matchedKey === primaryKey &&
-        sameCachePaths(record.cachePaths, normalizedPaths)
+        sameCachePaths(record.cachePaths, cachePaths)
     )
   ) {
     core.info(
