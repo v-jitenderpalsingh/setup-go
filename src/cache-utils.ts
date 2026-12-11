@@ -1,10 +1,90 @@
 import * as cache from '@actions/cache';
 import * as core from '@actions/core';
 import * as exec from '@actions/exec';
+import path from 'path';
 import {
   supportedPackageManagers,
   PackageManagerInfo
 } from './package-managers.js';
+
+export const RESTORED_CACHES_ENV = 'SETUP_GO_RESTORED_CACHES';
+
+export interface RestoredCache {
+  requestedKey: string;
+  matchedKey: string;
+  cachePaths: string[];
+}
+
+export const getRestoredCaches = (): RestoredCache[] => {
+  const serialized = process.env[RESTORED_CACHES_ENV];
+  if (serialized === undefined) {
+    return [];
+  }
+
+  let entries: unknown;
+  try {
+    entries = JSON.parse(serialized);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    core.warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+    return [];
+  }
+
+  if (
+    !Array.isArray(entries) ||
+    !entries.every(
+      (entry): entry is RestoredCache =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        'requestedKey' in entry &&
+        typeof entry.requestedKey === 'string' &&
+        entry.requestedKey.length > 0 &&
+        'matchedKey' in entry &&
+        typeof entry.matchedKey === 'string' &&
+        entry.matchedKey.length > 0 &&
+        'cachePaths' in entry &&
+        Array.isArray(entry.cachePaths) &&
+        entry.cachePaths.length > 0 &&
+        entry.cachePaths.every(
+          (cachePath: unknown) =>
+            typeof cachePath === 'string' && path.isAbsolute(cachePath)
+        )
+    )
+  ) {
+    core.warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+    return [];
+  }
+
+  return entries;
+};
+
+export const normalizeCachePaths = (cachePaths: string[]): string[] =>
+  cachePaths.map(cachePath => path.resolve(cachePath));
+
+export const sameCachePaths = (left: string[], right: string[]): boolean =>
+  left.length === right.length &&
+  left.every((cachePath, index) => cachePath === right[index]);
+
+export const cachePathsOverlap = (left: string[], right: string[]): boolean => {
+  const contains = (parent: string, child: string): boolean => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === '' ||
+      (relative !== '..' &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative))
+    );
+  };
+
+  return left.some(leftPath =>
+    right.some(
+      rightPath =>
+        contains(leftPath, rightPath) || contains(rightPath, leftPath)
+    )
+  );
+};
 
 export const getCommandOutput = async (toolCommand: string) => {
   let {stdout, stderr, exitCode} = await exec.getExecOutput(

@@ -38675,6 +38675,7 @@ function file_command_prepareKeyValueMessage(key, value) {
 //# sourceMappingURL=file-command.js.map
 ;// CONCATENATED MODULE: external "path"
 const external_path_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("path");
+var external_path_default = /*#__PURE__*/__nccwpck_require__.n(external_path_namespaceObject);
 // EXTERNAL MODULE: external "http"
 var external_http_ = __nccwpck_require__(8611);
 var external_http_namespaceObject = /*#__PURE__*/__nccwpck_require__.t(external_http_, 2);
@@ -96612,6 +96613,55 @@ const supportedPackageManagers = {
 
 
 
+
+const RESTORED_CACHES_ENV = 'SETUP_GO_RESTORED_CACHES';
+const getRestoredCaches = () => {
+    const serialized = process.env[RESTORED_CACHES_ENV];
+    if (serialized === undefined) {
+        return [];
+    }
+    let entries;
+    try {
+        entries = JSON.parse(serialized);
+    }
+    catch (error) {
+        if (!(error instanceof SyntaxError)) {
+            throw error;
+        }
+        warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+        return [];
+    }
+    if (!Array.isArray(entries) ||
+        !entries.every((entry) => typeof entry === 'object' &&
+            entry !== null &&
+            'requestedKey' in entry &&
+            typeof entry.requestedKey === 'string' &&
+            entry.requestedKey.length > 0 &&
+            'matchedKey' in entry &&
+            typeof entry.matchedKey === 'string' &&
+            entry.matchedKey.length > 0 &&
+            'cachePaths' in entry &&
+            Array.isArray(entry.cachePaths) &&
+            entry.cachePaths.length > 0 &&
+            entry.cachePaths.every((cachePath) => typeof cachePath === 'string' && external_path_default().isAbsolute(cachePath)))) {
+        warning(`Invalid ${RESTORED_CACHES_ENV}: ignoring restore records.`);
+        return [];
+    }
+    return entries;
+};
+const normalizeCachePaths = (cachePaths) => cachePaths.map(cachePath => path.resolve(cachePath));
+const sameCachePaths = (left, right) => left.length === right.length &&
+    left.every((cachePath, index) => cachePath === right[index]);
+const cachePathsOverlap = (left, right) => {
+    const contains = (parent, child) => {
+        const relative = path.relative(parent, child);
+        return (relative === '' ||
+            (relative !== '..' &&
+                !relative.startsWith(`..${path.sep}`) &&
+                !path.isAbsolute(relative)));
+    };
+    return left.some(leftPath => right.some(rightPath => contains(leftPath, rightPath) || contains(rightPath, leftPath)));
+};
 const getCommandOutput = async (toolCommand) => {
     let { stdout, stderr, exitCode } = await getExecOutput(toolCommand, undefined, { ignoreReturnCode: true });
     if (exitCode) {
@@ -96705,7 +96755,6 @@ async function run(earlyExit) {
 }
 const cachePackages = async () => {
     const packageManager = 'default';
-    const state = getState(State.CacheMatchedKey);
     const primaryKey = getState(State.CachePrimaryKey);
     const packageManagerInfo = await getPackageManagerInfo(packageManager);
     const cachePaths = await getCacheDirectoryPath(packageManagerInfo);
@@ -96721,8 +96770,9 @@ const cachePackages = async () => {
         info('Primary key was not generated. Please check the log messages above for more errors or information');
         return;
     }
-    if (primaryKey === state) {
-        info(`Cache hit occurred on the primary key ${primaryKey}, not saving cache.`);
+    if (getRestoredCaches().some(record => record.matchedKey === primaryKey &&
+        sameCachePaths(record.cachePaths, cachePaths))) {
+        info(`Cache hit occurred on the primary key ${primaryKey} for these paths, not saving cache.`);
         return;
     }
     const cacheId = await cache_saveCache(cachePaths, primaryKey);

@@ -6,7 +6,15 @@ import fs from 'fs';
 
 import {State, Outputs} from './constants.js';
 import {PackageManagerInfo} from './package-managers.js';
-import {getCacheDirectoryPath, getPackageManagerInfo} from './cache-utils.js';
+import {
+  getCacheDirectoryPath,
+  getPackageManagerInfo,
+  getRestoredCaches,
+  normalizeCachePaths,
+  sameCachePaths,
+  cachePathsOverlap,
+  RESTORED_CACHES_ENV
+} from './cache-utils.js';
 
 export const restoreCache = async (
   versionSpec: string,
@@ -37,6 +45,40 @@ export const restoreCache = async (
 
   core.saveState(State.CachePrimaryKey, primaryKey);
 
+  const restoredCaches = getRestoredCaches();
+  const normalizedPaths = normalizeCachePaths(cachePaths);
+  const previousRestore = restoredCaches.find(
+    record =>
+      record.requestedKey === primaryKey &&
+      sameCachePaths(record.cachePaths, cachePaths)
+  );
+  if (previousRestore) {
+    core.info(
+      `Cache key ${primaryKey} was restored previously for these paths; skipping restore.`
+    );
+    core.info(
+      'Skipped restore does not check intervening changes; missing modules may need to be downloaded.'
+    );
+    core.setOutput(Outputs.CacheHit, true);
+    core.saveState(State.CacheMatchedKey, previousRestore.matchedKey);
+    return;
+  }
+
+  if (
+    restoredCaches.some(record =>
+      cachePathsOverlap(record.cachePaths, normalizedPaths)
+    )
+  ) {
+    core.info(
+      `Skipping restore for cache key ${primaryKey} because its paths overlap a previous restore.`
+    );
+    core.info(
+      'Skipped restore does not check intervening changes; missing modules may need to be downloaded.'
+    );
+    core.setOutput(Outputs.CacheHit, false);
+    return;
+  }
+
   const cacheKey = await cache.restoreCache(cachePaths, primaryKey);
   core.setOutput(Outputs.CacheHit, Boolean(cacheKey));
 
@@ -48,6 +90,13 @@ export const restoreCache = async (
 
   core.saveState(State.CacheMatchedKey, cacheKey);
   core.info(`Cache restored from key: ${cacheKey}`);
+
+  restoredCaches.push({
+    requestedKey: primaryKey,
+    matchedKey: cacheKey,
+    cachePaths
+  });
+  core.exportVariable(RESTORED_CACHES_ENV, JSON.stringify(restoredCaches));
 };
 
 const findDependencyFile = (packageManager: PackageManagerInfo) => {
