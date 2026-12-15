@@ -2,12 +2,7 @@ import * as core from '@actions/core';
 import * as cache from '@actions/cache';
 import fs from 'fs';
 import {State} from './constants.js';
-import {
-  getCacheDirectoryPath,
-  getPackageManagerInfo,
-  getRestoredCaches,
-  sameCachePaths
-} from './cache-utils.js';
+import {getCacheDirectoryPath, getPackageManagerInfo} from './cache-utils.js';
 
 // Catch and log any unhandled exceptions.  These exceptions can leak out of the uploadChunk method in
 // @actions/toolkit when a failed upload closes the file descriptor causing any in-process reads to
@@ -46,6 +41,7 @@ export async function run(earlyExit?: boolean) {
 const cachePackages = async () => {
   const packageManager = 'default';
 
+  const state = core.getState(State.CacheMatchedKey);
   const primaryKey = core.getState(State.CachePrimaryKey);
 
   const packageManagerInfo = await getPackageManagerInfo(packageManager);
@@ -76,15 +72,9 @@ const cachePackages = async () => {
     return;
   }
 
-  if (
-    getRestoredCaches().some(
-      record =>
-        record.matchedKey === primaryKey &&
-        sameCachePaths(record.cachePaths, cachePaths)
-    )
-  ) {
+  if (primaryKey === state) {
     core.info(
-      `Cache hit occurred on the primary key ${primaryKey} for these paths, not saving cache.`
+      `Cache hit occurred on the primary key ${primaryKey}, not saving cache.`
     );
     return;
   }
