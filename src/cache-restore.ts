@@ -37,7 +37,14 @@ export const restoreCache = async (
 
   core.saveState(State.CachePrimaryKey, primaryKey);
 
-  const cacheKey = await cache.restoreCache(cachePaths, primaryKey);
+  let possibleCacheKey: string | undefined;
+  try {
+    possibleCacheKey = await cache.restoreCache(cachePaths, primaryKey);
+  }
+  catch {
+    core.warning('Failed to restore cache');
+  }
+  const cacheKey = possibleCacheKey;
   core.setOutput(Outputs.CacheHit, Boolean(cacheKey));
 
   if (!cacheKey) {
