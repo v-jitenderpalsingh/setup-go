@@ -65,6 +65,9 @@ describe('restoreCache', () => {
   const packageManager = 'default';
   const cacheDependencyPath = 'path';
 
+  const marker = 'SETUP_GO_CACHE_RESTORED_IN_JOB';
+  let originalMarker: string | undefined;
+
   let originalWorkspace: string | undefined;
 
   beforeEach(() => {
@@ -81,6 +84,10 @@ describe('restoreCache', () => {
     infoSpy = core.info as jest.Mock<typeof core.info>;
     setOutputSpy = core.setOutput as jest.Mock<typeof core.setOutput>;
 
+    originalMarker = process.env[marker];
+    delete process.env[marker];
+    jest.clearAllMocks();
+
     getCacheDirectoryPathSpy.mockImplementation(
       (PackageManager: PackageManagerInfo) => {
         return Promise.resolve([
@@ -93,6 +100,11 @@ describe('restoreCache', () => {
 
   afterEach(() => {
     process.env.GITHUB_WORKSPACE = originalWorkspace;
+    if (originalMarker === undefined) {
+      delete process.env[marker];
+    } else {
+      process.env[marker] = originalMarker;
+    }
     jest.restoreAllMocks();
   });
 
@@ -122,6 +134,7 @@ describe('restoreCache', () => {
       cacheDependencyPath
     );
     expect(infoSpy).toHaveBeenCalledWith('Cache is not found');
+    expect(core.exportVariable).not.toHaveBeenCalledWith(marker, 'true');
   });
 
   it('should set output if cache hit is occurred', async () => {
@@ -135,6 +148,7 @@ describe('restoreCache', () => {
       cacheDependencyPath
     );
     expect(setOutputSpy).toHaveBeenCalledWith('cache-hit', true);
+    expect(core.exportVariable).toHaveBeenCalledWith(marker, 'true');
   });
 
   it('should throw if dependency file is not found in workspace', async () => {
@@ -149,5 +163,42 @@ describe('restoreCache', () => {
     ).rejects.toThrow(
       'Dependencies file is not found in /test/workspace. Supported file pattern: go.mod'
     );
+  });
+
+  it('skips restore after an earlier success but preserves the save key', async () => {
+    process.env[marker] = 'true';
+    hashFilesSpy.mockResolvedValue('file_hash');
+
+    await cacheRestore.restoreCache(
+      '1.22.0',
+      packageManager,
+      cacheDependencyPath
+    );
+
+    expect(restoreCacheSpy).not.toHaveBeenCalled();
+    expect(setOutputSpy).toHaveBeenLastCalledWith('cache-hit', false);
+    expect(core.saveState).toHaveBeenCalledWith(
+      'CACHE_KEY',
+      expect.stringContaining('go-1.22.0-file_hash')
+    );
+    expect(core.saveState).not.toHaveBeenCalledWith(
+      'CACHE_RESULT',
+      expect.anything()
+    );
+  });
+
+  it('does not mark a failed restore as successful', async () => {
+    hashFilesSpy.mockResolvedValue('file_hash');
+    restoreCacheSpy.mockRejectedValueOnce(new Error('Restore failed'));
+
+    await expect(
+      cacheRestore.restoreCache(
+        versionSpec,
+        packageManager,
+        cacheDependencyPath
+      )
+    ).rejects.toThrow('Restore failed');
+
+    expect(core.exportVariable).not.toHaveBeenCalledWith(marker, 'true');
   });
 });

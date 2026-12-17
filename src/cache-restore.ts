@@ -8,6 +8,8 @@ import {State, Outputs} from './constants.js';
 import {PackageManagerInfo} from './package-managers.js';
 import {getCacheDirectoryPath, getPackageManagerInfo} from './cache-utils.js';
 
+const RESTORE_MARKER = 'SETUP_GO_CACHE_RESTORED_IN_JOB';
+
 export const restoreCache = async (
   versionSpec: string,
   packageManager: string,
@@ -37,6 +39,14 @@ export const restoreCache = async (
 
   core.saveState(State.CachePrimaryKey, primaryKey);
 
+  if (process.env[RESTORE_MARKER] === 'true') {
+    core.info(
+      'Skipping cache restore: a setup-go cache was already restored in this job.'
+    );
+    core.setOutput(Outputs.CacheHit, false);
+    return;
+  }
+
   const cacheKey = await cache.restoreCache(cachePaths, primaryKey);
   core.setOutput(Outputs.CacheHit, Boolean(cacheKey));
 
@@ -47,6 +57,7 @@ export const restoreCache = async (
   }
 
   core.saveState(State.CacheMatchedKey, cacheKey);
+  core.exportVariable(RESTORE_MARKER, 'true');
   core.info(`Cache restored from key: ${cacheKey}`);
 };
 
