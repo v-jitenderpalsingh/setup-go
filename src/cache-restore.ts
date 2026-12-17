@@ -8,21 +8,7 @@ import {State, Outputs} from './constants.js';
 import {PackageManagerInfo} from './package-managers.js';
 import {getCacheDirectoryPath, getPackageManagerInfo} from './cache-utils.js';
 
-const RESTORED_PATHS = 'SETUP_GO_RESTORED_CACHE_PATHS';
-
-const normalizePath = (p: string) => {
-  const resolved = path.resolve(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-};
-
-const getRestoredPaths = (): string[] => {
-  try {
-    const value = JSON.parse(process.env[RESTORED_PATHS] || '[]');
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-};
+const RESTORE_MARKER = 'SETUP_GO_CACHE_RESTORED_IN_JOB';
 
 export const restoreCache = async (
   versionSpec: string,
@@ -53,11 +39,9 @@ export const restoreCache = async (
 
   core.saveState(State.CachePrimaryKey, primaryKey);
 
-  const restoredPaths = getRestoredPaths();
-  const normalizedPaths = cachePaths.map(normalizePath);
-  if (normalizedPaths.some(p => restoredPaths.includes(p))) {
+  if (process.env[RESTORE_MARKER] === 'true') {
     core.info(
-      'Skipping cache restore: these cache directories were already restored in this job.'
+      'Skipping cache restore: a setup-go cache was already restored in this job.'
     );
     core.setOutput(Outputs.CacheHit, false);
     return;
@@ -73,11 +57,7 @@ export const restoreCache = async (
   }
 
   core.saveState(State.CacheMatchedKey, cacheKey);
-  core.exportVariable(
-    RESTORED_PATHS,
-    JSON.stringify([...new Set([...restoredPaths, ...normalizedPaths])])
-  );
-
+  core.exportVariable(RESTORE_MARKER, 'true');
   core.info(`Cache restored from key: ${cacheKey}`);
 };
 

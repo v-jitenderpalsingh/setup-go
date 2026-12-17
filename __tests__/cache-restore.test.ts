@@ -1,6 +1,5 @@
 import {jest, describe, it, expect, beforeEach, afterEach} from '@jest/globals';
 import fs from 'fs';
-import path from 'path';
 
 jest.unstable_mockModule('@actions/cache', () => ({
   saveCache: jest.fn(),
@@ -66,11 +65,7 @@ describe('restoreCache', () => {
   const packageManager = 'default';
   const cacheDependencyPath = 'path';
 
-  const marker = 'SETUP_GO_RESTORED_CACHE_PATHS';
-  const normalizedFixture = (value: string) => {
-    const resolved = path.resolve(value);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
+  const marker = 'SETUP_GO_CACHE_RESTORED_IN_JOB';
   let originalMarker: string | undefined;
 
   let originalWorkspace: string | undefined;
@@ -131,7 +126,7 @@ describe('restoreCache', () => {
   it('should inform if cache hit is not occurred', async () => {
     // Arrange
     hashFilesSpy.mockImplementation(() => Promise.resolve('file_hash'));
-    restoreCacheSpy.mockResolvedValue(undefined);
+    restoreCacheSpy.mockImplementation(() => Promise.resolve(''));
     // Act + Assert
     await cacheRestore.restoreCache(
       versionSpec,
@@ -139,7 +134,7 @@ describe('restoreCache', () => {
       cacheDependencyPath
     );
     expect(infoSpy).toHaveBeenCalledWith('Cache is not found');
-    expect(core.exportVariable).not.toHaveBeenCalled();
+    expect(core.exportVariable).not.toHaveBeenCalledWith(marker, 'true');
   });
 
   it('should set output if cache hit is occurred', async () => {
@@ -153,10 +148,7 @@ describe('restoreCache', () => {
       cacheDependencyPath
     );
     expect(setOutputSpy).toHaveBeenCalledWith('cache-hit', true);
-    expect(core.exportVariable).toHaveBeenCalledWith(
-      marker,
-      JSON.stringify([path.resolve('cache_directory_path')])
-    );
+    expect(core.exportVariable).toHaveBeenCalledWith(marker, 'true');
   });
 
   it('should throw if dependency file is not found in workspace', async () => {
@@ -174,9 +166,7 @@ describe('restoreCache', () => {
   });
 
   it('skips restore after an earlier success but preserves the save key', async () => {
-    process.env[marker] = JSON.stringify([
-      normalizedFixture('cache_directory_path')
-    ]);
+    process.env[marker] = 'true';
     hashFilesSpy.mockResolvedValue('file_hash');
 
     await cacheRestore.restoreCache(
@@ -209,28 +199,6 @@ describe('restoreCache', () => {
       )
     ).rejects.toThrow('Restore failed');
 
-    expect(core.exportVariable).not.toHaveBeenCalled();
-  });
-
-  it('restores into disjoint paths and retains the earlier paths', async () => {
-    const previous = path.resolve('previous-cache');
-    const current = path.resolve('current-cache');
-
-    process.env[marker] = JSON.stringify([previous]);
-    getCacheDirectoryPathSpy.mockResolvedValueOnce([current]);
-    hashFilesSpy.mockResolvedValue('file_hash');
-    restoreCacheSpy.mockResolvedValueOnce('cache_key');
-
-    await cacheRestore.restoreCache(
-      versionSpec,
-      packageManager,
-      cacheDependencyPath
-    );
-
-    expect(restoreCacheSpy).toHaveBeenCalledWith([current], expect.any(String));
-    expect(core.exportVariable).toHaveBeenCalledWith(
-      marker,
-      JSON.stringify([previous, current])
-    );
+    expect(core.exportVariable).not.toHaveBeenCalledWith(marker, 'true');
   });
 });
