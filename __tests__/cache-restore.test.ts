@@ -51,6 +51,7 @@ const glob = await import('@actions/glob');
 const cacheRestore = await import('../src/cache-restore.js');
 const cacheUtils = await import('../src/cache-utils.js');
 import type {PackageManagerInfo} from '../src/package-managers.js';
+import process from 'process';
 
 describe('restoreCache', () => {
   let hashFilesSpy: jest.Mock<typeof glob.hashFiles>;
@@ -66,10 +67,14 @@ describe('restoreCache', () => {
   const cacheDependencyPath = 'path';
 
   let originalWorkspace: string | undefined;
+  const marker = 'SETUP_GO_RESTORED_CACHE_PATHS';
+  let originalMarker: string | undefined;
 
   beforeEach(() => {
     originalWorkspace = process.env.GITHUB_WORKSPACE;
     process.env.GITHUB_WORKSPACE = '/test/workspace';
+    originalMarker = process.env[marker];
+    delete process.env[marker];
     //Arrange
     hashFilesSpy = glob.hashFiles as jest.Mock<typeof glob.hashFiles>;
     getCacheDirectoryPathSpy = cacheUtils.getCacheDirectoryPath as jest.Mock<
@@ -93,6 +98,12 @@ describe('restoreCache', () => {
 
   afterEach(() => {
     process.env.GITHUB_WORKSPACE = originalWorkspace;
+    if (originalMarker === undefined) {
+      delete process.env[marker];
+    } else {
+      process.env[marker] = originalMarker;
+    }
+    jest.mocked(core.exportVariable).mockReset();
     jest.restoreAllMocks();
   });
 
@@ -149,5 +160,47 @@ describe('restoreCache', () => {
     ).rejects.toThrow(
       'Dependencies file is not found in /test/workspace. Supported file pattern: go.mod'
     );
+  });
+
+  it('restores disjoint paths and skips a later restore sharing an earlier path', async () => {
+    const pathsA = ['mod-a', 'build-a'];
+    const pathsB = ['mod-b', 'build-b'];
+
+    getCacheDirectoryPathSpy
+      .mockResolvedValueOnce(pathsA)
+      .mockResolvedValueOnce(pathsB)
+      .mockResolvedValueOnce(['mod-a', 'build-c']);
+
+    hashFilesSpy.mockResolvedValue('file_hash');
+    restoreCacheSpy
+      .mockClear()
+      .mockImplementationOnce(async (_paths, key) => key)
+      .mockImplementationOnce(async (_paths, key) => key);
+
+    jest.mocked(core.exportVariable).mockImplementation((name, value) => {
+      if (name === marker) {
+        process.env[marker] = String(value);
+      }
+    });
+
+    const restore = (version: string) =>
+      cacheRestore.restoreCache(version, packageManager, cacheDependencyPath);
+
+    await restore(versionSpec);
+    await restore(versionSpec);
+    await restore('1.22.0');
+
+    expect(restoreCacheSpy).toHaveBeenCalledTimes(2);
+    expect(restoreCacheSpy).toHaveBeenNthCalledWith(
+      1,
+      pathsA,
+      expect.any(String)
+    );
+    expect(restoreCacheSpy).toHaveBeenNthCalledWith(
+      2,
+      pathsB,
+      expect.any(String)
+    );
+    expect(setOutputSpy).toHaveBeenLastCalledWith('cache-hit', false);
   });
 });

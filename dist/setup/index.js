@@ -98447,6 +98447,26 @@ function isCacheFeatureAvailable() {
 
 
 
+const RESTORED_PATHS = 'SETUP_GO_RESTORED_CACHE_PATHS';
+const getRestoredPaths = () => {
+    const marker = process.env[RESTORED_PATHS];
+    if (marker === undefined) {
+        return new Set();
+    }
+    let paths;
+    try {
+        paths = JSON.parse(marker);
+    }
+    catch {
+        core_debug('Ignoring invalid JSON in the Go cache restore marker.');
+        return new Set();
+    }
+    if (Array.isArray(paths) && paths.every(p => typeof p === 'string')) {
+        return new Set(paths);
+    }
+    core_debug('Ignoring Go cache restore marker: expected an array of paths.');
+    return new Set();
+};
 const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDependencyPath) => {
     const packageManagerInfo = await getPackageManagerInfo(packageManager);
     const platform = process.env.RUNNER_OS;
@@ -98463,6 +98483,16 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     const primaryKey = `setup-go-${platform}-${arch}-${linuxVersion}go-${versionSpec}-${fileHash}`;
     core_debug(`primary key is ${primaryKey}`);
     saveState(State.CachePrimaryKey, primaryKey);
+    const restoredPaths = getRestoredPaths();
+    const normalizedPaths = cachePaths.map(cachePath => {
+        const resolved = external_path_default().resolve(cachePath);
+        return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    });
+    if (normalizedPaths.some(cachePath => restoredPaths.has(cachePath))) {
+        core_info('Skipping cache restore: a requested cache directory was already restored in this job.');
+        setOutput(Outputs.CacheHit, false);
+        return;
+    }
     const cacheKey = await restoreCache(cachePaths, primaryKey);
     setOutput(Outputs.CacheHit, Boolean(cacheKey));
     if (!cacheKey) {
@@ -98471,6 +98501,10 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
         return;
     }
     saveState(State.CacheMatchedKey, cacheKey);
+    for (const cachePath of normalizedPaths) {
+        restoredPaths.add(cachePath);
+    }
+    exportVariable(RESTORED_PATHS, JSON.stringify([...restoredPaths]));
     core_info(`Cache restored from key: ${cacheKey}`);
 };
 const findDependencyFile = (packageManager) => {
