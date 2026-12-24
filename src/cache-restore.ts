@@ -8,6 +8,30 @@ import {State, Outputs} from './constants.js';
 import {PackageManagerInfo} from './package-managers.js';
 import {getCacheDirectoryPath, getPackageManagerInfo} from './cache-utils.js';
 
+const RESTORED_PATHS = 'SETUP_GO_RESTORED_CACHE_PATHS';
+
+const getRestoredPaths = (): Set<string> => {
+  const marker = process.env[RESTORED_PATHS];
+  if (marker === undefined) {
+    return new Set();
+  }
+
+  let paths: unknown;
+  try {
+    paths = JSON.parse(marker);
+  } catch {
+    core.debug('Ignoring invalid JSON in the Go cache restore marker.');
+    return new Set();
+  }
+
+  if (Array.isArray(paths) && paths.every(p => typeof p === 'string')) {
+    return new Set(paths);
+  }
+
+  core.debug('Ignoring Go cache restore marker: expected an array of paths.');
+  return new Set();
+};
+
 export const restoreCache = async (
   versionSpec: string,
   packageManager: string,
@@ -37,6 +61,20 @@ export const restoreCache = async (
 
   core.saveState(State.CachePrimaryKey, primaryKey);
 
+  const restoredPaths = getRestoredPaths();
+  const normalizedPaths = cachePaths.map(cachePath => {
+    const resolved = path.resolve(cachePath);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  });
+
+  if (normalizedPaths.some(cachePath => restoredPaths.has(cachePath))) {
+    core.info(
+      'Skipping cache restore: a requested cache directory was already restored in this job.'
+    );
+    core.setOutput(Outputs.CacheHit, false);
+    return;
+  }
+
   const cacheKey = await cache.restoreCache(cachePaths, primaryKey);
   core.setOutput(Outputs.CacheHit, Boolean(cacheKey));
 
@@ -47,6 +85,10 @@ export const restoreCache = async (
   }
 
   core.saveState(State.CacheMatchedKey, cacheKey);
+  for (const cachePath of normalizedPaths) {
+    restoredPaths.add(cachePath);
+  }
+  core.exportVariable(RESTORED_PATHS, JSON.stringify([...restoredPaths]));
   core.info(`Cache restored from key: ${cacheKey}`);
 };
 

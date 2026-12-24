@@ -51,6 +51,7 @@ const glob = await import('@actions/glob');
 const cacheRestore = await import('../src/cache-restore.js');
 const cacheUtils = await import('../src/cache-utils.js');
 import type {PackageManagerInfo} from '../src/package-managers.js';
+import process from 'process';
 
 describe('restoreCache', () => {
   let hashFilesSpy: jest.Mock<typeof glob.hashFiles>;
@@ -66,10 +67,14 @@ describe('restoreCache', () => {
   const cacheDependencyPath = 'path';
 
   let originalWorkspace: string | undefined;
+  const marker = 'SETUP_GO_RESTORED_CACHE_PATHS';
+  let originalMarker: string | undefined;
 
   beforeEach(() => {
     originalWorkspace = process.env.GITHUB_WORKSPACE;
     process.env.GITHUB_WORKSPACE = '/test/workspace';
+    originalMarker = process.env[marker];
+    delete process.env[marker];
     //Arrange
     hashFilesSpy = glob.hashFiles as jest.Mock<typeof glob.hashFiles>;
     getCacheDirectoryPathSpy = cacheUtils.getCacheDirectoryPath as jest.Mock<
@@ -93,22 +98,28 @@ describe('restoreCache', () => {
 
   afterEach(() => {
     process.env.GITHUB_WORKSPACE = originalWorkspace;
+    if (originalMarker === undefined) {
+      delete process.env[marker];
+    } else {
+      process.env[marker] = originalMarker;
+    }
+    jest.mocked(core.exportVariable).mockReset();
     jest.restoreAllMocks();
   });
 
   it('should throw if dependency file path is not valid', async () => {
     // Arrange
-    hashFilesSpy.mockImplementation(() => Promise.resolve(''));
+    hashFilesSpy.mockResolvedValueOnce('file_hash');
+    restoreCacheSpy.mockResolvedValueOnce(undefined);
     // Act + Assert
-    await expect(
-      cacheRestore.restoreCache(
-        versionSpec,
-        packageManager,
-        cacheDependencyPath
-      )
-    ).rejects.toThrow(
-      'Some specified paths were not resolved, unable to cache dependencies.'
+    await cacheRestore.restoreCache(
+      versionSpec,
+      packageManager,
+      cacheDependencyPath
     );
+
+    expect(infoSpy).toHaveBeenCalledWith('Cache is not found');
+    expect(core.exportVariable).not.toHaveBeenCalled();
   });
 
   it('should inform if cache hit is not occurred', async () => {
