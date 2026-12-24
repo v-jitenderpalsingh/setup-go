@@ -109,17 +109,17 @@ describe('restoreCache', () => {
 
   it('should throw if dependency file path is not valid', async () => {
     // Arrange
-    hashFilesSpy.mockResolvedValueOnce('file_hash');
-    restoreCacheSpy.mockResolvedValueOnce(undefined);
+    hashFilesSpy.mockImplementation(() => Promise.resolve(''));
     // Act + Assert
-    await cacheRestore.restoreCache(
-      versionSpec,
-      packageManager,
-      cacheDependencyPath
+    await expect(
+      cacheRestore.restoreCache(
+        versionSpec,
+        packageManager,
+        cacheDependencyPath
+      )
+    ).rejects.toThrow(
+      'Some specified paths were not resolved, unable to cache dependencies.'
     );
-
-    expect(infoSpy).toHaveBeenCalledWith('Cache is not found');
-    expect(core.exportVariable).not.toHaveBeenCalled();
   });
 
   it('should inform if cache hit is not occurred', async () => {
@@ -160,5 +160,47 @@ describe('restoreCache', () => {
     ).rejects.toThrow(
       'Dependencies file is not found in /test/workspace. Supported file pattern: go.mod'
     );
+  });
+
+  it('restores disjoint paths and skips a later restore sharing an earlier path', async () => {
+    const pathsA = ['mod-a', 'build-a'];
+    const pathsB = ['mod-b', 'build-b'];
+
+    getCacheDirectoryPathSpy
+      .mockResolvedValueOnce(pathsA)
+      .mockResolvedValueOnce(pathsB)
+      .mockResolvedValueOnce(['mod-a', 'build-c']);
+
+    hashFilesSpy.mockResolvedValue('file_hash');
+    restoreCacheSpy
+      .mockClear()
+      .mockImplementationOnce(async (_paths, key) => key)
+      .mockImplementationOnce(async (_paths, key) => key);
+
+    jest.mocked(core.exportVariable).mockImplementation((name, value) => {
+      if (name === marker) {
+        process.env[marker] = String(value);
+      }
+    });
+
+    const restore = (version: string) =>
+      cacheRestore.restoreCache(version, packageManager, cacheDependencyPath);
+
+    await restore(versionSpec);
+    await restore(versionSpec);
+    await restore('1.22.0');
+
+    expect(restoreCacheSpy).toHaveBeenCalledTimes(2);
+    expect(restoreCacheSpy).toHaveBeenNthCalledWith(
+      1,
+      pathsA,
+      expect.any(String)
+    );
+    expect(restoreCacheSpy).toHaveBeenNthCalledWith(
+      2,
+      pathsB,
+      expect.any(String)
+    );
+    expect(setOutputSpy).toHaveBeenLastCalledWith('cache-hit', false);
   });
 });
